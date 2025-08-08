@@ -1,0 +1,292 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:get/get.dart';
+import 'package:http/http.dart' as http;
+import 'package:real_estate/Fvourite/Favourit.dart';
+import 'package:real_estate/HomePage.dart';
+import 'package:real_estate/Token.dart';
+import 'package:real_estate/login.dart';
+import 'package:real_estate/welcome.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+
+import 'package:real_estate/Theme/ThemeController.dart';
+
+import 'Fvourite/DataController.dart';
+import 'Fvourite/FavoritesRepository.dart';
+import 'Lists/UserInfo.dart';
+import 'NotificationsPage.dart';
+import 'Setting.dart';
+
+
+class MyDrawer extends StatefulWidget {
+  State<MyDrawer> createState() => MyDrawer1();
+}
+
+class MyDrawer1 extends State<MyDrawer> {
+  UserInfo? userInfo;
+  bool isLoading = true;
+
+
+  @override
+  void initState() {
+    super.initState();
+    _loadUserInfo();
+  }
+
+  Future<void> _loadUserInfo() async {
+
+    final token = await Token.getToken();
+    if (token == null) return;
+
+    try {
+      final response = await http.get(
+        Uri.parse('http://10.0.2.2:8000/api/me'),
+        headers: {'Authorization': 'Bearer $token'},
+      );
+
+      if (response.statusCode == 200) {
+        setState(() {
+          userInfo = UserInfo.fromJson(json.decode(response.body));
+          isLoading = false;
+        });
+      }
+    } catch (e) {
+      print('Error loading user info: $e');
+    }
+  }
+  Post_Logout() async {
+    try {
+      var headers = {
+        'Authorization': 'Bearer ${await Token.getToken()}'
+      };
+      var request = http.Request('POST', Uri.parse('http://10.0.2.2:8000/api/logout'));
+      request.headers.addAll(headers);
+
+      http.StreamedResponse response = await request.send();
+
+      if (response.statusCode == 200) {
+
+        await FavoritesRepository().clearFavorites();
+        await Token.clearToken();
+
+        SharedPreferences pref = await SharedPreferences.getInstance();
+        await pref.clear();
+        dataController.favoritePropertiesIndices.clear();
+        dataController.favoriteCarsIndices.clear();
+
+        Navigator.pushAndRemoveUntil(
+          context,
+          MaterialPageRoute(builder: (context) => Welcome()),
+              (route) => false,
+        );
+      } else {
+        print('Failed to logout: ${response.reasonPhrase}');
+      }
+    } catch (e) {
+      print('Error during logout: $e');
+    }
+  }
+
+  final ThemeController themeController = Get.find();
+  final DataController dataController = Get.find();
+
+  @override
+  Widget build(BuildContext context) {
+    return Drawer(
+      backgroundColor: themeController.isDarkMode.value
+        ? Colors.blueGrey[800]
+            : Colors.grey[500],
+        child:Padding(
+        padding: EdgeInsets.only(left: 10, right: 10, top: 100),
+        child: Column(
+          children: [
+
+
+            Row(
+              children: [
+                Expanded(
+                  child: Card(
+                    child: ListTile(
+                      tileColor: Colors.transparent,
+                      leading: Icon(Icons.person, color: Colors.indigo),
+                      title: Text(
+                        userInfo?.name ?? "Guest",
+                        style: TextStyle(
+                            color: Theme.of(context).textTheme.bodyLarge!.color,
+                            fontSize: 25),
+                      ),
+                      subtitle: Text(
+                          userInfo?.email ?? "No email",
+                        style: TextStyle(
+                            color: Theme.of(context).textTheme.bodyLarge!.color,
+                            fontSize: 15),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            Row(
+              children: [
+                Expanded(
+                  child: Card(
+                    child: ListTile(
+                      tileColor: Colors.transparent,
+                      leading: Icon(Icons.home, color: Colors.indigo),
+                      title: TextButton(
+                        onPressed: () {
+                          Navigator.of(context).pushAndRemoveUntil(
+                            MaterialPageRoute(builder: (context) => HomePage()),
+                                (Route<dynamic> route) => false,
+                          );
+                        },
+                        child: Text(
+                          "Home".tr,
+                          style: TextStyle(
+                              color: Theme.of(context).textTheme.bodyLarge!.color,
+                              fontSize: 15),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              ],
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: Card(
+                    child: ListTile(
+                      tileColor: Colors.transparent,
+                      leading: Icon(Icons.favorite_outlined, color: Colors.indigo),
+                      title: TextButton(
+                        onPressed: ()  {
+                          // final favProperties = await FavoritesRepository()
+                          //     .getFavoriteProperties(dataController.properties);
+                          // final favCars = await FavoritesRepository()
+                          //     .getFavoriteCars(dataController.cars);
+
+                          Get.to(() => Favourite());
+                        },
+                        child: Text(
+                          "favourite".tr,
+                          style: TextStyle(
+                              color: Theme.of(context).textTheme.bodyLarge!.color,
+                              fontSize: 15),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              ],
+            ),
+
+            Row(
+              children: [
+                Expanded(
+                  child: Card(
+                    child: ListTile(
+                      tileColor: Colors.transparent,
+                      leading: Icon(Icons.notification_add, color: Colors.indigo),
+                      title: TextButton(
+                        onPressed: ()  {
+                          // final favProperties = await FavoritesRepository()
+                          //     .getFavoriteProperties(dataController.properties);
+                          // final favCars = await FavoritesRepository()
+                          //     .getFavoriteCars(dataController.cars);
+
+                          Get.to(() => NotificationsPage ());
+                        },
+                        child: Text(
+                          "notification".tr,
+                          style: TextStyle(
+                              color: Theme.of(context).textTheme.bodyLarge!.color,
+                              fontSize: 15),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              ],
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: Card(
+                    child: ListTile(
+                      tileColor: Colors.transparent,
+                      leading: Icon(Icons.settings, color:Colors.indigo,),
+                      title: TextButton(
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(builder: (context) => Setting()),
+                          );
+                        },
+                        child: Text(
+                          "Settings".tr,
+                          style: TextStyle(
+                              color: Theme.of(context).textTheme.bodyLarge!.color,
+                              fontSize: 15),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              ],
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: Card(
+                    child: ListTile(
+                      tileColor: Colors.transparent,
+                      leading: Icon(Icons.celebration,  color: Colors.indigo),
+                      title: TextButton(
+                        onPressed: () {
+                          // Navigator.of(context).push(
+                          //   MaterialPageRoute(builder: (context) => Public_event()),
+                          // );
+                        },
+                        child: Text(
+                          "Orders".tr,
+                          style: TextStyle(
+                              color: Theme.of(context).textTheme.bodyLarge!.color,
+                              fontSize: 15),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              ],
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: Card(
+                    child: ListTile(
+                      tileColor: Colors.transparent,
+                      leading: Icon(Icons.logout_sharp,  color: Colors.indigo),
+                      title: TextButton(
+                        onPressed: () async {
+                          await Post_Logout() ;
+                        },
+                        child: Text(
+                            "Logout".tr,
+                            style: TextStyle(color: Colors.red, fontSize: 15),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              ],
+            ),
+
+          ],
+        ),
+      ),
+    );
+  }
+}
