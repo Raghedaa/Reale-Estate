@@ -30,7 +30,6 @@ class ThemeController extends GetxController {
     textTheme: TextTheme(
       bodyLarge: TextStyle(color: Colors.white),
       displayLarge: TextStyle(color: Colors.white),
-      // Add more text styles as needed
     ),
   );
 

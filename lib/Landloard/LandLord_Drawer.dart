@@ -14,6 +14,7 @@ import '../Lists/UserInfo.dart';
 import '../Setting.dart';
 import '../Token.dart';
 import 'Booking_Page.dart';
+import 'EditProfilePage.dart';
 
 class LandlordDrawer extends StatefulWidget {
   @override
@@ -110,25 +111,48 @@ class _LandlordDrawerState extends State<LandlordDrawer> {
                 Expanded(
                   child: Card(
                     child: ListTile(
-                      tileColor: Colors.transparent,
                       leading: Icon(Icons.person, color: Colors.indigo),
                       title: Text(
                         userInfo?.name ?? "Loading...",
                         style: TextStyle(
-                            color: Theme.of(context).textTheme.bodyLarge!.color,
-                            fontSize: 25),
+                          color: Theme.of(context).textTheme.bodyLarge!.color,
+                          fontSize: 20,
+                        ),
                       ),
                       subtitle: Text(
                         userInfo?.email ?? "Loading...",
                         style: TextStyle(
-                            color: Theme.of(context).textTheme.bodyLarge!.color,
-                            fontSize: 15),
+                          color: Theme.of(context).textTheme.bodyLarge!.color,
+                          fontSize: 15,
+                        ),
+                      ),
+                      trailing: IconButton(
+                        icon: Icon(Icons.edit, color: Colors.indigo),
+                        onPressed: userInfo == null
+                            ? null
+                            : () async {
+                          // فتح صفحة تعديل
+                          bool? updated = await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => EditProfilePage(
+                                name: userInfo!.name.toString(),
+                                phone: userInfo!.phone ?? '',
+                              ),
+                            ),
+                          );
+                          if (updated == true) {
+                            _loadUserInfo(); // إعادة تحميل البيانات بعد التعديل
+                          }
+                        },
                       ),
                     ),
                   ),
+
                 ),
               ],
             ),
+
             Row(
               children: [
                 Expanded(

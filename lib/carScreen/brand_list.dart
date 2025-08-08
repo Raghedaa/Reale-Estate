@@ -65,7 +65,7 @@ class _BrandListState extends State<BrandList> {
                   return GestureDetector(
                     onTap: () {
                       setBrandIndex(index);
-                      widget.onBrandSelected(index); // ← هذا هو السطر الذي ينفذ الفلترة عند اختيار "All"
+                      widget.onBrandSelected(index);
                       print(brandList[index]["name"]!);
                     },
                     child: BrandItem(

@@ -6,6 +6,7 @@ import 'package:flutter_rating_bar/flutter_rating_bar.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:real_estate/Theme/ThemeController.dart';
+import '../Fvourite/DataController.dart';
 import '../Lists/Car.dart';
 import '../Star_Rating.dart';
 import '../Token.dart';
@@ -32,7 +33,19 @@ class _DetailCarsState extends State<DetailCars> {
   DateTime? _startDate;
   DateTime? _endDate;
   bool _isLoading = false; // Added loading state
-  double _ratingValue = 0.0;
+  late double value=0.0;
+
+
+  void updateRating( double rating) {
+    setState(() {
+      value = rating;
+    });
+  }
+  @override
+  void initState() {
+    super.initState();
+    _isFavorite = widget.isFavorite;
+  }
 
   void _next() {
     setState(() {
@@ -46,14 +59,56 @@ class _DetailCarsState extends State<DetailCars> {
     });
   }
 
+postRating() async{
+  final token = await Token.getToken();
+  var headers = {
+    'Accept': 'application/json',
+    'Authorization': 'bearer $token',
+    'Content-Type': 'application/json'
+  };
+  var request = http.Request('POST', Uri.parse('http://10.0.2.2:8000/api/renter/rate'));
+  request.body = json.encode({
+    "item_type": "vehicle",
+    "item_id": widget.car.id,
+    "rating": value.toString()
+  });
+  request.headers.addAll(headers);
 
+  http.StreamedResponse response = await request.send();
 
-
-  @override
-  void initState() {
-    super.initState();
-    _isFavorite = widget.isFavorite;
+  if (response.statusCode == 200) {
+    print(await response.stream.bytesToString());
   }
+  else {
+  print(response.reasonPhrase);
+  }
+
+}
+  Future<double> getRate() async {
+    final token = await Token.getToken();
+    var headers = {
+      'Accept': 'application/json',
+      'Authorization': 'bearer $token',
+    };
+    var request = http.Request('GET',
+        Uri.parse('http://10.0.2.2:8000/api/renter/item-rate/vehicle/${widget.car.id}'));
+
+    request.headers.addAll(headers);
+
+    http.StreamedResponse response = await request.send();
+
+    if (response.statusCode == 200) {
+      final responseData = json.decode(await response.stream.bytesToString());
+      return double.tryParse(responseData['rating'].toString()) ?? 0.0;
+    } else {
+      print(response.reasonPhrase);
+      return 0.0;
+    }
+  }
+
+
+
+
 
   void _removeFromFavorites(Car caritem) {
     _toggleFavorite();
@@ -65,7 +120,8 @@ class _DetailCarsState extends State<DetailCars> {
     });
     widget.onFavoriteToggle();
   }
-  Future<void> book_car() async {
+
+  Future<void> Book_Car() async {
     final token = await Token.getToken();
     if (token == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -113,6 +169,7 @@ class _DetailCarsState extends State<DetailCars> {
         },
         body: json.encode({
           "item_type": "vehicle",
+          // "item_type": "vehicle" + "${widget.car.brand}",
           "item_id": widget.car.id,
           "from_date": _startDate!.toIso8601String().split('T')[0],
           "to_date": _endDate!.toIso8601String().split('T')[0],
@@ -129,6 +186,9 @@ class _DetailCarsState extends State<DetailCars> {
 
         await _showRatingDialog();
       } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to complete booking,The required period overlaps with another reservation.'.tr)),
+        );
         final errorMessage = responseData['message'] ?? 'Failed to complete booking';
         throw Exception(errorMessage);
       }
@@ -184,43 +244,15 @@ class _DetailCarsState extends State<DetailCars> {
               ),
               actions: [
                 TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: Text('Skip'.tr),
-                ),
-                TextButton(
                   onPressed: () async {
-                    final token = await Token.getToken();
-                    if (token == null) return;
+                    updateRating(ratingValue);
 
-                    try {
-                      final response = await http.post(
-                        Uri.parse('http://10.0.2.2:8000/api/ratings'),
-                        headers: {
-                          'Accept': 'application/json',
-                          'Authorization': 'Bearer $token',
-                          'Content-Type': 'application/json',
-                        },
-                        body: json.encode({
-                          "item_type": "vehicle",
-                          "item_id": widget.car.id,
-                          "rating": ratingValue,
-                        }),
-                      );
+                    await postRating();
 
-                      if (response.statusCode == 200) {
-                        Navigator.of(context).pop();
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Thank you for your rating!'.tr)),
-                        );
-                      } else {
-                        throw Exception('Failed to submit rating');
-                      }
-                    } catch (e) {
-                      Navigator.of(context).pop();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Failed to submit rating'.tr)),
-                      );
-                    }
+                    Navigator.of(context).pop();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Thank you for your rating!'.tr)),
+                    );
                   },
                   child: Text('Submit'.tr),
                 ),
@@ -450,7 +482,7 @@ class _DetailCarsState extends State<DetailCars> {
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: MaterialButton(
-                    onPressed: _isLoading ? null : book_car,
+                    onPressed: _isLoading ? null : Book_Car,
                     child: _isLoading
                         ? SizedBox(
                             height: 20,
@@ -543,18 +575,87 @@ class _TopMenuAndShowcaseState extends State<TopMenuAndShowcase> {
   late double value;
 
   ThemeController themeController=Get.find();
+  double _carRating = 0.0;
 
+
+  @override
   @override
   void initState() {
     super.initState();
     value = widget.initialValue;
+    _loadCarRating();
+
   }
+
+  Future<void> _loadCarRating() async {
+    bool _isLoading = false;
+    try {
+      setState(() => _isLoading = true);
+      final rating = await getRate();
+      print('Loaded rating: $rating'); // Debug print
+
+      setState(() {
+        _carRating = rating;
+        value = rating;
+      });
+    } catch (e) {
+      print('Error loading rating: $e');
+      setState(() {
+        _carRating = 0.0;
+        value = 0.0;
+      });
+    } finally {
+      setState(() => _isLoading = false);
+    }
+  }
+
+
 
   void updateRating(double rating) {
     setState(() {
       value = rating;
     });
   }
+
+  Future<double> getRate() async {
+    final token = await Token.getToken();
+    var headers = {
+      'Accept': 'application/json',
+      'Authorization': 'bearer $token',
+    };
+
+    try {
+      var request = http.Request(
+        'GET',
+        Uri.parse('http://10.0.2.2:8000/api/renter/item-rate/vehicle/${widget.car.id}'),
+      );
+      request.headers.addAll(headers);
+
+      http.StreamedResponse response = await request.send();
+
+      if (response.statusCode == 200) {
+        final responseData = json.decode(await response.stream.bytesToString());
+        print('Rating response: $responseData');
+
+        if (responseData['average_rating'] != null) {
+          return double.tryParse(responseData['average_rating'].toString()) ?? 0.0;
+        }
+        else if (responseData['rating'] != null) {
+          return double.tryParse(responseData['rating'].toString()) ?? 0.0;
+        }
+        return 0.0;
+      } else {
+        print('Rating API error: ${response.statusCode} - ${response.reasonPhrase}');
+        return 0.0;
+      }
+    } catch (e) {
+      print('Error in getRate: $e');
+      return 0.0;
+    }
+  }
+
+
+
 
   @override
   Widget build(BuildContext context) {
@@ -658,14 +759,10 @@ class _TopMenuAndShowcaseState extends State<TopMenuAndShowcase> {
                                   const Icon(Icons.star, color: Colors.orange),
                                   const SizedBox(width: 4),
                                   Text(
-                                    value == 0.0
-                                        ? "4.5"
-                                        : value.toStringAsFixed(1),
-                                    style:  TextStyle(
+                                    _carRating.toStringAsFixed(1),
+                                    style: const TextStyle(
                                       fontSize: 20,
-                                      color: themeController.isDarkMode.value
-                                          ? Colors.white
-                                          : Colors.black,
+                                      color: Colors.black,
                                       fontWeight: FontWeight.bold,
                                     ),
                                   ),

@@ -29,12 +29,14 @@ class _DetailsState extends State<Details> {
   late bool _isFavorite;
   late double value = 0.0;
   TextEditingController dateController =
-      TextEditingController(text: "June 23 - 27");
+  TextEditingController(text: "June 23 - 27");
   int currentIndex = 0;
   final double _dragSensitivity = 15.0;
   DateTime? _startDate;
   DateTime? _endDate;
   bool _isLoading = false;
+  double _propertyRating = 0.0;
+
 
   void _next() {
     if (widget.property.images.length <= 1) return;
@@ -50,6 +52,93 @@ class _DetailsState extends State<Details> {
     });
   }
 
+  @override
+  void initState() {
+    super.initState();
+    _isFavorite = widget.isFavorite;
+    _loadPropertyRating();
+  }
+  Future<void> _loadPropertyRating() async {
+    try {
+      setState(() => _isLoading = true);
+      final rating = await getRate();
+      print('Loaded rating: $rating'); // Debug print
+
+      setState(() {
+        _propertyRating = rating;
+        value = rating;
+      });
+    } catch (e) {
+      print('Error loading rating: $e');
+      setState(() {
+        _propertyRating = 0.0;
+        value = 0.0;
+      });
+    } finally {
+      setState(() => _isLoading = false);
+    }
+  }
+  postRating() async{
+    final token = await Token.getToken();
+    var headers = {
+      'Accept': 'application/json',
+      'Authorization': 'bearer $token',
+      'Content-Type': 'application/json'
+    };
+    var request = http.Request('POST', Uri.parse('http://10.0.2.2:8000/api/renter/rate'));
+    request.body = json.encode({
+      "item_type": "property",
+      "item_id": widget.property.id,
+      "rating": value.toString()
+    });
+    request.headers.addAll(headers);
+
+    http.StreamedResponse response = await request.send();
+
+    if (response.statusCode == 200) {
+      print(await response.stream.bytesToString());
+    }
+    else {
+      print(response.reasonPhrase);
+    }
+
+  }
+  Future<double> getRate() async {
+    final token = await Token.getToken();
+    var headers = {
+      'Accept': 'application/json',
+      'Authorization': 'bearer $token',
+    };
+
+    try {
+      var request = http.Request(
+        'GET',
+        Uri.parse('http://10.0.2.2:8000/api/renter/item-rate/property/${widget.property.id}'),
+      );
+      request.headers.addAll(headers);
+
+      http.StreamedResponse response = await request.send();
+
+      if (response.statusCode == 200) {
+        final responseData = json.decode(await response.stream.bytesToString());
+        print('Rating response: $responseData');
+
+        if (responseData['average_rating'] != null) {
+          return double.tryParse(responseData['average_rating'].toString()) ?? 0.0;
+        }
+        else if (responseData['rating'] != null) {
+          return double.tryParse(responseData['rating'].toString()) ?? 0.0;
+        }
+        return 0.0;
+      } else {
+        print('Rating API error: ${response.statusCode} - ${response.reasonPhrase}');
+        return 0.0;
+      }
+    } catch (e) {
+      print('Error in getRate: $e');
+      return 0.0;
+    }
+  }
   Future<void> book_property() async {
     // 1. First check for token
     final token = await Token.getToken();
@@ -74,7 +163,7 @@ class _DetailsState extends State<Details> {
       builder: (context) => AlertDialog(
         title: Text('Confirm Booking'.tr),
         content: Text(
-            // 'Are you sure you want to book ${widget.property.title} from ${_startDate!.day}/${_startDate!.month}/${_startDate!.year} to ${_endDate!.day}/${_endDate!.month}/${_endDate!.year}?'
+          // 'Are you sure you want to book ${widget.property.title} from ${_startDate!.day}/${_startDate!.month}/${_startDate!.year} to ${_endDate!.day}/${_endDate!.month}/${_endDate!.year}?'
             'booking_confirmation_message'.trParams({
               'property': widget.property.title ?? '',
               'startDay': _startDate!.day.toString(),
@@ -135,8 +224,11 @@ class _DetailsState extends State<Details> {
         // 6. Show rating dialog after successful booking
         await _showRatingDialog();
       } else {
-        final errorMessage = responseData['message'] ?? 'Failed to complete booking';
-        throw Exception(errorMessage);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to complete booking,The required period overlaps with another reservation.'.tr)),
+        );
+        // final errorMessage = responseData['message'] ?? 'Failed to complete booking';
+        // throw Exception(errorMessage);
       }
     } catch (e) {
       print('Booking error: $e');
@@ -190,43 +282,15 @@ class _DetailsState extends State<Details> {
               ),
               actions: [
                 TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: Text('Skip'.tr),
-                ),
-                TextButton(
                   onPressed: () async {
-                    final token = await Token.getToken();
-                    if (token == null) return;
+                    updateRating(ratingValue);
 
-                    try {
-                      final response = await http.post(
-                        Uri.parse('http://10.0.2.2:8000/api/ratings'),
-                        headers: {
-                          'Accept': 'application/json',
-                          'Authorization': 'Bearer $token',
-                          'Content-Type': 'application/json',
-                        },
-                        body: json.encode({
-                          "item_type": "property", // Changed from "vehicle" to "property"
-                          "item_id": widget.property.id,
-                          "rating": ratingValue,
-                        }),
-                      );
+                    await postRating();
 
-                      if (response.statusCode == 200) {
-                        Navigator.of(context).pop();
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Thank you for your rating!'.tr)),
-                        );
-                      } else {
-                        throw Exception('Failed to submit rating'.tr);
-                      }
-                    } catch (e) {
-                      Navigator.of(context).pop();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Failed to submit rating'.tr)),
-                      );
-                    }
+                    Navigator.of(context).pop();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Thank you for your rating!'.tr)),
+                    );
                   },
                   child: Text('Submit'.tr),
                 ),
@@ -244,11 +308,7 @@ class _DetailsState extends State<Details> {
     });
   }
 
-  @override
-  void initState() {
-    super.initState();
-    _isFavorite = widget.isFavorite;
-  }
+
 
   void _toggleFavorite() {
     setState(() {
@@ -269,14 +329,14 @@ class _DetailsState extends State<Details> {
 
 
 
-  
+
 
   List<Widget> _buildIndicator() {
     if (widget.property.images.length <= 1) return [];
 
     return List.generate(
       widget.property.images.length,
-      (index) => GestureDetector(
+          (index) => GestureDetector(
         onTap: () => setState(() => currentIndex = index),
         child: AnimatedContainer(
           duration: Duration(milliseconds: 200),
@@ -299,7 +359,7 @@ class _DetailsState extends State<Details> {
     final theme = Theme.of(context);
 
     return Scaffold(
-      extendBody: true, // أضف هذه السطر
+      extendBody: true,
       body: CustomScrollView(
         slivers: [
           SliverAppBar(
@@ -330,7 +390,7 @@ class _DetailsState extends State<Details> {
                             child: CircularProgressIndicator(
                               value: loadingProgress.expectedTotalBytes != null
                                   ? loadingProgress.cumulativeBytesLoaded /
-                                      loadingProgress.expectedTotalBytes!
+                                  loadingProgress.expectedTotalBytes!
                                   : null,
                             ),
                           );
@@ -396,7 +456,7 @@ class _DetailsState extends State<Details> {
                           const Icon(Icons.star, color: Colors.orange),
                           const SizedBox(width: 4),
                           Text(
-                            value == 0.0 ? "4.5" : value.toStringAsFixed(1),
+                            _propertyRating.toStringAsFixed(1),
                             style: const TextStyle(
                               fontSize: 20,
                               color: Colors.white,
@@ -511,72 +571,72 @@ class _DetailsState extends State<Details> {
             foregroundColor: Colors.white,
             shape: const StadiumBorder(),
             label:Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              GestureDetector(
-                onTap: () async {
-                  final DateTimeRange? picked = await showDateRangePicker(
-                    context: context,
-                    firstDate: DateTime.now(),
-                    lastDate: DateTime(2030),
-                  );
-                  if (picked != null) {
-                    setState(() {
-                      _startDate = picked.start;
-                      _endDate = picked.end;
-                    });
-                  }
-                },
-                child: Container(
-                  height: 50,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(30),
-                    color: Colors.grey.withOpacity(0.4),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.calendar_month_outlined),
-                      const SizedBox(width: 10),
-                      Text(
-                        _startDate != null && _endDate != null
-                            ? "${_startDate!.day}/${_startDate!.month}/${_startDate!.year} - ${_endDate!.day}/${_endDate!.month}/${_endDate!.year}"
-                            : "select Date".tr,
-                        overflow: TextOverflow.ellipsis,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GestureDetector(
+                    onTap: () async {
+                      final DateTimeRange? picked = await showDateRangePicker(
+                        context: context,
+                        firstDate: DateTime.now(),
+                        lastDate: DateTime(2030),
+                      );
+                      if (picked != null) {
+                        setState(() {
+                          _startDate = picked.start;
+                          _endDate = picked.end;
+                        });
+                      }
+                    },
+                    child: Container(
+                      height: 50,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(30),
+                        color: Colors.grey.withOpacity(0.4),
                       ),
-                    ],
-                  ),
-                ),
-              ),
-
-
-
-           SizedBox(width: 10),
-                Container(
-                  decoration: BoxDecoration(
-                    color: Colors.grey[700],
-                    borderRadius: BorderRadius.all(Radius.circular(20)),
-                  ),
-                  child: MaterialButton(
-                    onPressed: _isLoading ? null : book_property,
-                    child: _isLoading
-                        ? SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(
-                              color: Colors.white,
-                              strokeWidth: 2,
-                            ),
-                          )
-                        :  Text(
-                            "Book Now".tr,
-                            style: TextStyle(color: Colors.white),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.calendar_month_outlined),
+                          const SizedBox(width: 10),
+                          Text(
+                            _startDate != null && _endDate != null
+                                ? "${_startDate!.day}/${_startDate!.month}/${_startDate!.year} - ${_endDate!.day}/${_endDate!.month}/${_endDate!.year}"
+                                : "select Date".tr,
+                            overflow: TextOverflow.ellipsis,
                           ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
 
-             ]
+
+
+                  SizedBox(width: 10),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.grey[700],
+                      borderRadius: BorderRadius.all(Radius.circular(20)),
+                    ),
+                    child: MaterialButton(
+                      onPressed: _isLoading ? null : book_property,
+                      child: _isLoading
+                          ? SizedBox(
+                        height: 20,
+                        width: 20,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                          :  Text(
+                        "Book Now".tr,
+                        style: TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  ),
+
+                ]
             ),
           ),
         ),
@@ -589,3 +649,5 @@ class _DetailsState extends State<Details> {
     );
   }
 }
+
+

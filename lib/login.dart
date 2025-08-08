@@ -5,15 +5,16 @@ import 'dart:math';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_facebook_auth/flutter_facebook_auth.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_web_auth/flutter_web_auth.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:get/get.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:http/http.dart'as http;
+import 'package:http/http.dart' as http;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:real_estate/HomePage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-
 import 'Landloard/LandLord_HomePage.dart';
 import 'Token.dart';
 
@@ -23,10 +24,10 @@ class Login extends StatefulWidget {
 }
 
 class AuthService {
-
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final GoogleSignIn _googleSignIn = GoogleSignIn(scopes: ['email', 'profile']);
   static const String googleDefaultPassword = 'google_default_password';
+  static const String githubDefaultPassword = 'github_default_password';
 
   Future signInWithGoogle(BuildContext context) async {
     try {
@@ -39,7 +40,8 @@ class AuthService {
 
       // محاولة تسجيل الدخول بالحساب
       final loginResponse = await http.post(
-        Uri.parse('http://10.0.2.2:8000/api/login?email=$email&password=$password'),
+        Uri.parse(
+            'http://10.0.2.2:8000/api/login?email=$email&password=$password'),
         headers: {'Accept': 'application/json'},
       );
 
@@ -56,13 +58,14 @@ class AuthService {
           await prefs.setString("photo", googleUser.photoUrl ?? "");
 
           if (userInfo['type'] == 'owner') {
-            Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => Landlord_Homepage()));
+            Navigator.pushReplacement(context,
+                MaterialPageRoute(builder: (_) => Landlord_Homepage()));
           } else {
-            Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => HomePage()));
+            Navigator.pushReplacement(
+                context, MaterialPageRoute(builder: (_) => HomePage()));
           }
         }
       } else {
-        // إذا لم يكن المستخدم موجودًا، نعرض عليه اختيار نوع الحساب
         final accountType = await showAccountTypeDialog(context);
         if (accountType == null) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -84,10 +87,12 @@ class AuthService {
           },
         );
 
-        if (registerResponse.statusCode == 200 || registerResponse.statusCode == 201) {
+        if (registerResponse.statusCode == 200 ||
+            registerResponse.statusCode == 201) {
           // تسجيل الدخول بعد التسجيل
           final loginResponse = await http.post(
-            Uri.parse('http://10.0.2.2:8000/api/login?email=$email&password=$password'),
+            Uri.parse(
+                'http://10.0.2.2:8000/api/login?email=$email&password=$password'),
             headers: {'Accept': 'application/json'},
           );
 
@@ -95,6 +100,9 @@ class AuthService {
             final jsonResponse = json.decode(loginResponse.body);
             final token = jsonResponse['token'];
             await Token.storeToken(token);
+            final storage = FlutterSecureStorage();
+            await storage.write(
+                key: 'user_password_hash', value: password.toString());
 
             final userInfo = await getUserInfo(token);
             if (userInfo != null) {
@@ -104,9 +112,11 @@ class AuthService {
               await prefs.setString("photo", googleUser.photoUrl ?? "");
 
               if (userInfo['type'] == 'owner') {
-                Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => Landlord_Homepage()));
+                Navigator.pushReplacement(context,
+                    MaterialPageRoute(builder: (_) => Landlord_Homepage()));
               } else {
-                Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => HomePage()));
+                Navigator.pushReplacement(
+                    context, MaterialPageRoute(builder: (_) => HomePage()));
               }
             }
           }
@@ -130,16 +140,257 @@ class AuthService {
     await _auth.signOut();
   }
 
+// استبدال دالة signInWithGitHub بالكود التالي:
 
-  Future<void> signInWithFacebook() async {
-    final LoginResult result = await FacebookAuth.instance.login();
-    if (result.status == LoginStatus.success) {
-      final AccessToken accessToken = result.accessToken!;
-      print('Logged in successfully: ${accessToken}');
-    } else {
-      print('Login failed: ${result.message}');
+  Future signInWithGitHub(BuildContext context) async {
+    try {
+      final clientId = 'Ov23li4hIVCsfYsuSYeh';
+      // استبدل com.example.real_estate بـ package name الفعلي لتطبيقك
+      final redirectUri = 'com.example.real_estate://auth';
+
+      // Generate a random state parameter for security
+      final state = Random.secure().nextInt(1 << 32).toString();
+
+      final result = await FlutterWebAuth.authenticate(
+        url: "https://github.com/login/oauth/authorize?client_id=$clientId&scope=read:user%20user:email&state=$state&redirect_uri=$redirectUri",
+        callbackUrlScheme: "com.example.real_estate", // نفس الاسم المستخدم في redirectUri
+      );
+
+      final uri = Uri.parse(result);
+      final code = uri.queryParameters['code'];
+      final returnedState = uri.queryParameters['state'];
+
+      // Verify state to prevent CSRF attacks
+      if (code == null || returnedState != state) {
+        throw Exception('Authentication failed: Invalid state or code');
+      }
+
+      // Exchange code for access token
+      final tokenResponse = await http.post(
+        Uri.parse('https://github.com/login/oauth/access_token'),
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: json.encode({
+          'client_id': clientId,
+          'client_secret': 'YOUR_GITHUB_CLIENT_SECRET', // استبدل هذا بـ client secret الحقيقي
+          'code': code,
+          'redirect_uri': redirectUri,
+          'state': state,
+        }),
+      );
+
+      if (tokenResponse.statusCode == 200) {
+        final tokenData = json.decode(tokenResponse.body);
+        final accessToken = tokenData['access_token'];
+
+        if (accessToken == null) {
+          throw Exception('Failed to obtain access token');
+        }
+
+        // Get user info from GitHub
+        final userResponse = await http.get(
+          Uri.parse('https://api.github.com/user'),
+          headers: {
+            'Authorization': 'Bearer $accessToken',
+            'Accept': 'application/vnd.github.v3+json',
+          },
+        );
+
+        if (userResponse.statusCode == 200) {
+          final userData = json.decode(userResponse.body);
+          final emailResponse = await http.get(
+            Uri.parse('https://api.github.com/user/emails'),
+            headers: {
+              'Authorization': 'Bearer $accessToken',
+              'Accept': 'application/vnd.github.v3+json',
+            },
+          );
+
+          String email = '';
+          if (emailResponse.statusCode == 200) {
+            final emails = json.decode(emailResponse.body) as List;
+            final primaryEmail = emails.firstWhere(
+                  (email) => email['primary'] == true && email['verified'] == true,
+              orElse: () => emails.firstWhere(
+                    (email) => email['verified'] == true,
+                orElse: () => emails.isNotEmpty ? emails[0] : null,
+              ),
+            );
+            email = primaryEmail?['email'] ?? userData['email'] ?? '';
+          }
+
+          final name = userData['name'] ?? userData['login'] ?? 'GitHub User';
+          final password = githubDefaultPassword;
+
+          // Continue with your existing login/registration logic
+          final loginResponse = await http.post(
+            Uri.parse('http://10.0.2.2:8000/api/login?email=$email&password=$password'),
+            headers: {'Accept': 'application/json'},
+          );
+
+          if (loginResponse.statusCode == 200) {
+            final jsonResponse = json.decode(loginResponse.body);
+            final token = jsonResponse['token'];
+            await Token.storeToken(token);
+
+            final userInfo = await getUserInfo(token);
+            if (userInfo != null) {
+              SharedPreferences prefs = await SharedPreferences.getInstance();
+              await prefs.setString("email", email);
+              await prefs.setString("name", name);
+              await prefs.setString("photo", userData['avatar_url'] ?? "");
+
+              if (userInfo['type'] == 'owner') {
+                Navigator.pushReplacement(context,
+                    MaterialPageRoute(builder: (_) => Landlord_Homepage()));
+              } else {
+                Navigator.pushReplacement(
+                    context, MaterialPageRoute(builder: (_) => HomePage()));
+              }
+            }
+          } else {
+            final accountType = await showAccountTypeDialog(context);
+            if (accountType == null) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text("يرجى اختيار نوع الحساب لإكمال التسجيل")),
+              );
+              return;
+            }
+
+            // تسجيل حساب جديد
+            final registerResponse = await http.post(
+              Uri.parse('http://10.0.2.2:8000/api/register'),
+              headers: {'Accept': 'application/json'},
+              body: {
+                'name': name,
+                'email': email,
+                'password': password,
+                'password_confirmation': password,
+                'type': accountType,
+              },
+            );
+
+            if (registerResponse.statusCode == 200 ||
+                registerResponse.statusCode == 201) {
+              // تسجيل الدخول بعد التسجيل
+              final loginResponse = await http.post(
+                Uri.parse('http://10.0.2.2:8000/api/login?email=$email&password=$password'),
+                headers: {'Accept': 'application/json'},
+              );
+
+              if (loginResponse.statusCode == 200) {
+                final jsonResponse = json.decode(loginResponse.body);
+                final token = jsonResponse['token'];
+                await Token.storeToken(token);
+                final storage = FlutterSecureStorage();
+                await storage.write(key: 'user_password_hash', value: password);
+
+                final userInfo = await getUserInfo(token);
+                if (userInfo != null) {
+                  SharedPreferences prefs = await SharedPreferences.getInstance();
+                  await prefs.setString("email", email);
+                  await prefs.setString("name", name);
+                  await prefs.setString("photo", userData['avatar_url'] ?? "");
+
+                  if (userInfo['type'] == 'owner') {
+                    Navigator.pushReplacement(context,
+                        MaterialPageRoute(builder: (_) => Landlord_Homepage()));
+                  } else {
+                    Navigator.pushReplacement(
+                        context, MaterialPageRoute(builder: (_) => HomePage()));
+                  }
+                }
+              }
+            } else {
+              print("فشل إنشاء الحساب: ${registerResponse.body}");
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text("فشل إنشاء الحساب بواسطة GitHub")),
+              );
+            }
+          }
+        } else {
+          throw Exception('Failed to fetch user data from GitHub');
+        }
+      } else {
+        throw Exception('Failed to exchange code for access token');
+      }
+    } catch (e) {
+      print('GitHub Sign-In Error: $e');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text("حدث خطأ أثناء تسجيل الدخول بـ GitHub")),
+      );
     }
   }
+// إضافة دالة لعرض حوار إدخال بيانات GitHub
+  Future<Map<String, String>?> showGitHubLoginDialog(
+      BuildContext context) async {
+    final emailController = TextEditingController();
+    final passwordController = TextEditingController();
+    final nameController = TextEditingController();
+
+    return showDialog<Map<String, String>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          title: Text("تسجيل الدخول باستخدام GitHub"),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: emailController,
+                  decoration: InputDecoration(
+                    labelText: "بريد GitHub الإلكتروني",
+                  ),
+                  keyboardType: TextInputType.emailAddress,
+                ),
+                SizedBox(height: 10),
+                TextField(
+                  controller: passwordController,
+                  decoration: InputDecoration(
+                    labelText: "كلمة مرور GitHub",
+                  ),
+                  obscureText: true,
+                ),
+                SizedBox(height: 10),
+                TextField(
+                  controller: nameController,
+                  decoration: InputDecoration(
+                    labelText: "الاسم (اختياري)",
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text("إلغاء"),
+            ),
+            TextButton(
+              onPressed: () {
+                if (emailController.text.isNotEmpty &&
+                    passwordController.text.isNotEmpty) {
+                  Navigator.of(context).pop({
+                    'email': emailController.text,
+                    'password': passwordController.text,
+                    'name': nameController.text.isNotEmpty
+                        ? nameController.text
+                        : 'GitHub User',
+                  });
+                }
+              },
+              child: Text("تسجيل الدخول"),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   Future<String?> showAccountTypeDialog(BuildContext context) async {
     return showDialog<String>(
       context: context,
@@ -163,9 +414,6 @@ class AuthService {
     );
   }
 
-
-
-
   Future<Map<String, dynamic>?> getUserInfo(String token) async {
     try {
       final response = await http.get(
@@ -185,12 +433,9 @@ class AuthService {
       return null;
     }
   }
-
-
 }
 
 class Login1 extends State<Login> {
-
   GlobalKey<FormState> formState = GlobalKey();
   TextEditingController email = TextEditingController();
   TextEditingController password = TextEditingController();
@@ -198,8 +443,6 @@ class Login1 extends State<Login> {
   bool _obscureText = true;
   bool _isLoading = false;
   Timer? _timer;
-
-
 
   @override
   void initState() {
@@ -213,34 +456,48 @@ class Login1 extends State<Login> {
 
     try {
       final response = await http.post(
-        Uri.parse('http://10.0.2.2:8000/api/login?email=${email.text}&password=${password.text}'),
+        Uri.parse(
+            'http://10.0.2.2:8000/api/login?email=${email.text}&password=${password.text}'),
         headers: {'Accept': 'application/json'},
       );
 
-      if (response.statusCode == 200) {
-        final jsonResponse = json.decode(response.body);
-        final token = jsonResponse['token'];
+      final jsonResponse = json.decode(response.body);
 
-        await Token.storeToken(token);
+      // إذا فيه خطأ بالبيانات من السيرفر
+      if (response.statusCode != 200 || jsonResponse['token'] == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              "Your password or email is incorrect",
+              style: TextStyle(color: Colors.white),
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
 
-        final userInfo = await AuthService().getUserInfo(token);
-        if (userInfo != null) {
-          if (isRememberme) {
-            await _saveUserEmailPassword();
-          } else {
-            await _clearSavedCredentials();
-          }
+      // تسجيل الدخول ناجح
+      final token = jsonResponse['token'];
+      await Token.storeToken(token);
+      final storage = FlutterSecureStorage();
+      await storage.write(key: 'user_password_hash', value: password.text);
 
-          if (userInfo['type'] == 'owner') {
-            Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => Landlord_Homepage()));
-          } else {
-            Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => HomePage()));
-          }
+      final userInfo = await AuthService().getUserInfo(token);
+      if (userInfo != null) {
+        if (isRememberme) {
+          await _saveUserEmailPassword();
+        } else {
+          await _clearSavedCredentials();
         }
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text("Your Password or Email is incorrect"),
-        ));
+
+        if (userInfo['type'] == 'owner') {
+          Navigator.pushReplacement(
+              context, MaterialPageRoute(builder: (_) => Landlord_Homepage()));
+        } else {
+          Navigator.pushReplacement(
+              context, MaterialPageRoute(builder: (_) => HomePage()));
+        }
       }
     } catch (e) {
       print('Error: $e');
@@ -248,8 +505,6 @@ class Login1 extends State<Login> {
       setState(() => _isLoading = false);
     }
   }
-
-
 
   void _handleRememberMe(bool? value) {
     if (value == null) return;
@@ -276,11 +531,11 @@ class Login1 extends State<Login> {
 
   Future<void> _saveUserEmailPassword() async {
     SharedPreferences prefs = await SharedPreferences.getInstance();
-    await prefs.setString('email',  email.text);
+    await prefs.setString('email', email.text);
     await prefs.setString('password', password.text);
     await prefs.setBool('isRememberMe', isRememberme);
-    print('Credentials saved: email=${email.text}, password=${password.text}, rememberme=$isRememberme');
-
+    print(
+        'Credentials saved: email=${email.text}, password=${password.text}, rememberme=$isRememberme');
   }
 
   Future<void> _loadSavedCredentials() async {
@@ -291,12 +546,13 @@ class Login1 extends State<Login> {
       if (isRememberme) {
         email.text = prefs.getString('email') ?? '';
         password.text = prefs.getString('password') ?? '';
-        print('Credentials loaded: email=${email.text}, password=${password.text}, rememberme=$isRememberme');
+        print(
+            'Credentials loaded: email=${email.text}, password=${password.text}, rememberme=$isRememberme');
       } else {
         print('Remember me is false, no credentials loaded.');
-      }    });
+      }
+    });
   }
-
 
   @override
   Widget build(BuildContext context) {
@@ -360,7 +616,8 @@ class Login1 extends State<Login> {
                       ],
                     ),
                     Padding(
-                      padding: const EdgeInsets.only(left: 80, top: 20,right: 80),
+                      padding:
+                          const EdgeInsets.only(left: 80, top: 20, right: 80),
                       child: Row(
                         children: [
                           SizedBox(height: 20),
@@ -368,13 +625,17 @@ class Login1 extends State<Login> {
                           // زر تسجيل الدخول باستخدام Google (أيقونة فقط وبألوان Google الأصلية)
                           ElevatedButton(
                             onPressed: () async {
-                              GoogleSignInAccount? account = await AuthService().signInWithGoogle(context);
+                              GoogleSignInAccount? account =
+                                  await AuthService().signInWithGoogle(context);
                               if (account != null) {
                                 // خزني البيانات المطلوبة هنا، مثلاً:
-                                SharedPreferences prefs = await SharedPreferences.getInstance();
+                                SharedPreferences prefs =
+                                    await SharedPreferences.getInstance();
                                 await prefs.setString("email", account.email);
-                                await prefs.setString("name", account.displayName ?? "");
-                                await prefs.setString("photo", account.photoUrl ?? "");
+                                await prefs.setString(
+                                    "name", account.displayName ?? "");
+                                await prefs.setString(
+                                    "photo", account.photoUrl ?? "");
 
                                 // تنقلي للصفحة التالية:
                                 Navigator.pushReplacement(
@@ -401,9 +662,13 @@ class Login1 extends State<Login> {
                           // زر تسجيل الدخول باستخدام Facebook (أيقونة فقط)
                           ElevatedButton(
                             onPressed: () async {
-                              await AuthService().signInWithFacebook();
+                              UserCredential? userCredential =
+                                  await AuthService().signInWithGitHub(context);
+                              if (userCredential != null) {
+                                print(
+                                    'تم تسجيل الدخول! ${userCredential.user?.displayName}');
+                              }
                             },
-
                             style: ElevatedButton.styleFrom(
                               backgroundColor: Colors.black45,
                               padding: EdgeInsets.symmetric(
@@ -411,7 +676,7 @@ class Login1 extends State<Login> {
                               shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(30)),
                             ),
-                            child: FaIcon(FontAwesomeIcons.facebook,
+                            child: FaIcon(FontAwesomeIcons.github,
                                 color: Colors.white),
                           ),
                         ],
@@ -424,7 +689,7 @@ class Login1 extends State<Login> {
                           TextStyle(color: Colors.black54),
                         ),
                         backgroundColor:
-                        MaterialStateProperty.all(Colors.white),
+                            MaterialStateProperty.all(Colors.white),
                         padding: MaterialStateProperty.all(
                           EdgeInsets.symmetric(horizontal: 60, vertical: 15),
                         ),
@@ -439,21 +704,21 @@ class Login1 extends State<Login> {
                           Post_Login_Data();
                         }
                       },
-                      child:Container(
+                      child: Container(
                         width: 88,
                         // height: 50,
                         child: Center(
                           child: _isLoading
                               ? CircularProgressIndicator(
-                            color: Colors.black,
-                          )
+                                  color: Colors.black,
+                                )
                               : Text(
-                            'Login'.tr,
-                            style: TextStyle(
-                              color: Colors.black,
-                              fontSize: 16,
-                            ),
-                          ),
+                                  'Login'.tr,
+                                  style: TextStyle(
+                                    color: Colors.black,
+                                    fontSize: 16,
+                                  ),
+                                ),
                         ),
                       ),
                     ),
@@ -563,9 +828,9 @@ class Login1 extends State<Login> {
                     color: Colors.white70,
                   ),
                 )
-              // style: TextStyle(
-              //     color: Theme.of(context).textTheme.bodyLarge!.color),
-            ),
+                // style: TextStyle(
+                //     color: Theme.of(context).textTheme.bodyLarge!.color),
+                ),
             SizedBox(
               height: 10,
             ),
@@ -578,7 +843,6 @@ class Login1 extends State<Login> {
                       value: isRememberme,
                       activeColor: Colors.white70,
                       onChanged: (value) => _handleRememberMe(value!),
-
                     ),
                     Text("Remember me".tr,
                         style: TextStyle(fontSize: 12, color: Colors.white70))
@@ -588,7 +852,7 @@ class Login1 extends State<Login> {
                   child: Container(
                     margin: const EdgeInsets.only(top: 10, bottom: 20),
                     alignment: Alignment.topRight,
-                    child:  Text(
+                    child: Text(
                       "Forgot password ?".tr,
                       style: TextStyle(fontSize: 12, color: Colors.white70),
                     ),

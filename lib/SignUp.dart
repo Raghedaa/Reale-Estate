@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:get/get.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:real_estate/HomePage.dart';
@@ -71,6 +72,8 @@ class Signup1 extends State<Signup> {
         final token = json.decode(response.body)['token'];
         print("Success! Token: $token");
         Token.storeToken(token);
+        final storage = FlutterSecureStorage();
+        await storage.write(key: 'user_password_hash', value: password.text);
         if (isOwner == true) {
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(builder: (context) => Landlord_Homepage()),
@@ -93,7 +96,7 @@ class Signup1 extends State<Signup> {
     }
     finally {
       setState(() {
-        _isLoading = false; // Set loading state back to false
+        _isLoading = false;
       });
     }
   }

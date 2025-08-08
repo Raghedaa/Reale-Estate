@@ -584,16 +584,12 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
       ),
-          // Categories
           _buildCategoryIcons(),
 
-          // Advertisements
           _buildAdvertisements(),
 
-          // Cars Section
           _buildCarsSection(),
 
-          // Properties Section
           _buildPropertiesSection(),
         ],
         ),

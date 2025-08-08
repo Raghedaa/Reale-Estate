@@ -28,26 +28,27 @@ class _BookingPageState extends State<BookingPage> {
     super.initState();
     futureBookings = fetchBookings();
   }
-
   Future<BookingList> fetchBookings() async {
     final token = await Token.getToken();
     if (token == null) throw Exception('No authentication token found');
 
-    final response = await http.get(
-      Uri.parse('http://10.0.2.2:8000/api/owner/bookings'),
-      headers: {
-        'Accept': 'application/json',
-        'Authorization': 'Bearer $token',
-      },
-    );
+    var headers = {
+      'Accept': 'application/json',
+      'Authorization': 'Bearer $token',
+    };
+
+    var request = http.Request('GET', Uri.parse('http://10.0.2.2:8000/api/owner/bookings'));
+    request.headers.addAll(headers);
+
+    http.StreamedResponse response = await request.send();
 
     if (response.statusCode == 200) {
-      return BookingList.fromJson(json.decode(response.body));
+      final responseString = await response.stream.bytesToString();
+      return BookingList.fromJson(json.decode(responseString));
     } else {
-      throw Exception('Failed to load bookings');
+      throw Exception('Failed to load bookings: ${response.reasonPhrase}');
     }
   }
-
   Future<PropertyItemInfo?> fetchPropertyById(int id) async {
     final token = await Token.getToken();
     final response = await http.get(
@@ -93,37 +94,128 @@ class _BookingPageState extends State<BookingPage> {
     );
   }
 
+  // Future<void> respondToBooking(int bookingId, int renterId, String status) async {
+  //   final token = await Token.getToken();
+  //
+  //   final response = await http.put(
+  //     Uri.parse('http://10.0.2.2:8000/api/owner/respondToBooking/$bookingId'),
+  //     headers: {
+  //       'Accept': 'application/json',
+  //       'Authorization': 'Bearer $token',
+  //       'Content-Type': 'application/json',
+  //     },
+  //     body: json.encode({"status": status}),
+  //   );
+  //
+  //   if (response.statusCode == 200) {
+  //     String message = status == 'approved'
+  //         ? 'Your booking #$bookingId has been approved'
+  //         : 'Your booking #$bookingId has been rejected';
+  //
+  //     await sendNotification(renterId, message);
+  //
+  //     setState(() {
+  //       futureBookings = fetchBookings();
+  //     });
+  //
+  //     Get.snackbar('Success'.tr, 'Booking $status successfully'.tr,
+  //         backgroundColor: Colors.green, colorText: Colors.white);
+  //   } else {
+  //     Get.snackbar('Error'.tr, 'Failed to respond to booking'.tr,
+  //         backgroundColor: Colors.red, colorText: Colors.white);
+  //   }
+  // }
+
+
   Future<void> respondToBooking(int bookingId, int renterId, String status) async {
     final token = await Token.getToken();
+    if (token == null) throw Exception('No token found');
 
-    final response = await http.put(
-      Uri.parse('http://10.0.2.2:8000/api/owner/respondToBooking/$bookingId'),
+    try {
+      // 1. تحديث حالة الحجز
+      final response = await http.put(
+        Uri.parse('http://10.0.2.2:8000/api/owner/respondToBooking/$bookingId'),
+        headers: {
+          'Accept': 'application/json',
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+        body: json.encode({"status": status}),
+      );
+
+      if (response.statusCode == 200) {
+        // 2. إرسال إشعار للمستأجر
+        await _sendRenterNotification(bookingId, renterId, status);
+
+        Get.snackbar('Success'.tr, 'Booking $status successfully'.tr,
+            backgroundColor: Colors.green, colorText: Colors.white);
+      } else {
+        throw Exception('Failed to update booking status');
+      }
+    } catch (e) {
+      Get.snackbar('Error'.tr, e.toString(),
+          backgroundColor: Colors.red, colorText: Colors.white);
+    }
+  }
+
+  Future<void> _sendRenterNotification(int bookingId, int renterId, String status) async {
+    final token = await Token.getToken();
+    if (token == null) throw Exception('No token found');
+
+    final message = status == 'approved'
+        ? 'تمت الموافقة على حجزك #$bookingId'
+        : 'تم رفض حجزك #$bookingId';
+
+    await http.post(
+      Uri.parse('http://10.0.2.2:8000/api/owner/notifications'),
       headers: {
         'Accept': 'application/json',
         'Authorization': 'Bearer $token',
         'Content-Type': 'application/json',
       },
-      body: json.encode({"status": status}),
+      body: json.encode({
+        'notifiable_id': renterId,
+        'notifiable_type': 'App\\Models\\User',
+        'type': 'App\\Notifications\\BookingStatusNotification',
+        'data': {
+          'message': message,
+          'booking_id': bookingId,
+          'status': status,
+          'renter_id': renterId,
+          'notification_type': 'booking_status'
+        }
+      }),
+    );
+  }
+
+  Future<void> sendNotificationToRenter(int renterId, int bookingId, String status) async {
+    final token = await Token.getToken();
+
+    String message = status == 'approved'
+        ? 'تمت الموافقة على طلب الحجز #$bookingId'
+        : 'تم رفض طلب الحجز #$bookingId';
+
+    var headers = {
+      'Accept': 'application/json',
+      'Authorization': 'Bearer $token',
+      'Content-Type': 'application/json',
+    };
+
+    var request = http.Request(
+        'POST',
+        Uri.parse('http://10.0.0.2:8000/api/owner/send-notification')
     );
 
-    if (response.statusCode == 200) {
-      String message = status == 'approved'
-          ? 'Your booking #$bookingId has been approved'
-          : 'Your booking #$bookingId has been rejected';
+    request.body = json.encode({
+      'renter_id': renterId,
+      'message': message,
+      'booking_id': bookingId,
+    });
+    request.headers.addAll(headers);
 
-      await sendNotification(renterId, message);
-
-      setState(() {
-        futureBookings = fetchBookings();
-      });
-
-      Get.snackbar('Success'.tr, 'Booking $status successfully'.tr,
-          backgroundColor: Colors.green, colorText: Colors.white);
-    } else {
-      Get.snackbar('Error'.tr, 'Failed to respond to booking'.tr,
-          backgroundColor: Colors.red, colorText: Colors.white);
-    }
+    await request.send();
   }
+
 
   Future<void> updatePropertyStatus(int propertyId, String newStatus) async {
     final token = await Token.getToken();
@@ -341,7 +433,7 @@ class _BookingPageState extends State<BookingPage> {
         SizedBox(height: 5),
         Text('📍 City: ${property.city}'),
         Text('💵 Price: ${property.price}'),
-      //  Text('📌 Status: ${property.status}'),
+        //  Text('📌 Status: ${property.status}'),
         if (property.type != null) Text('🏷 Type: ${property.type}'),
         if (property.description != null) ...[
           SizedBox(height: 8),
@@ -361,12 +453,12 @@ class _BookingPageState extends State<BookingPage> {
         Text('🚘 Model: ${car.model}'),
         Text('📍 City: ${car.city}'),
         Text('💵 Price: ${car.price}'),
-      //  Text('📌 Status: ${car.status}'),
+        //  Text('📌 Status: ${car.status}'),
         // if (car.description != null) ...[
         //   SizedBox(height: 8),
         //   Text('📝 Description:', style: TextStyle(fontWeight: FontWeight.bold)),
         //   Text(car.description!),
-       // ],
+        // ],
       ],
     );
   }

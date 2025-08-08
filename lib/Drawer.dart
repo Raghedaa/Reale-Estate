@@ -15,6 +15,7 @@ import 'package:real_estate/Theme/ThemeController.dart';
 
 import 'Fvourite/DataController.dart';
 import 'Fvourite/FavoritesRepository.dart';
+import 'Landloard/EditProfilePage.dart';
 import 'Lists/UserInfo.dart';
 import 'NotificationsPage.dart';
 import 'Setting.dart';
@@ -107,24 +108,45 @@ class MyDrawer1 extends State<MyDrawer> {
             Row(
               children: [
                 Expanded(
-                  child: Card(
+                  child:Card(
                     child: ListTile(
-                      tileColor: Colors.transparent,
                       leading: Icon(Icons.person, color: Colors.indigo),
                       title: Text(
-                        userInfo?.name ?? "Guest",
+                        userInfo?.name ?? "Loading...",
                         style: TextStyle(
-                            color: Theme.of(context).textTheme.bodyLarge!.color,
-                            fontSize: 25),
+                          color: Theme.of(context).textTheme.bodyLarge!.color,
+                          fontSize: 25,
+                        ),
                       ),
                       subtitle: Text(
-                          userInfo?.email ?? "No email",
+                        userInfo?.email ?? "Loading...",
                         style: TextStyle(
-                            color: Theme.of(context).textTheme.bodyLarge!.color,
-                            fontSize: 15),
+                          color: Theme.of(context).textTheme.bodyLarge!.color,
+                          fontSize: 15,
+                        ),
+                      ),
+                      trailing: IconButton(
+                        icon: Icon(Icons.edit, color: Colors.indigo),
+                        onPressed: userInfo == null
+                            ? null
+                            : () async {
+                          bool? updated = await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => EditProfilePage(
+                                name: userInfo!.name.toString(),
+                                phone: userInfo!.phone ?? '',
+                              ),
+                            ),
+                          );
+                          if (updated == true) {
+                            _loadUserInfo();
+                          }
+                        },
                       ),
                     ),
                   ),
+
                 ),
               ],
             ),
@@ -198,7 +220,7 @@ class MyDrawer1 extends State<MyDrawer> {
                           // final favCars = await FavoritesRepository()
                           //     .getFavoriteCars(dataController.cars);
 
-                          Get.to(() => NotificationsPage ());
+                          Get.to(() => RenterNotificationsPage ());
                         },
                         child: Text(
                           "notification".tr,

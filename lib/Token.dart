@@ -1,5 +1,6 @@
 import 'package:shared_preferences/shared_preferences.dart';
-
+import 'package:crypto/crypto.dart';
+import 'dart:convert';
 class Token {
   static const String _tokenKey = 'user_token';
 
@@ -20,4 +21,5 @@ class Token {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('token');
   }
+
 }

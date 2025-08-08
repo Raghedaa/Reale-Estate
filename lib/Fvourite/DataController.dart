@@ -9,12 +9,11 @@ import'package:http/http.dart'as http;
 import '../Token.dart';
 
 class DataController extends GetxController {
-  // قوائم العقارات
+
   final RxList<Property> properties = <Property>[].obs;
   final filteredProperties = <Property>[].obs;
   final favoritePropertiesIndices = <int>{}.obs;
 
-  // قوائم السيارات
   final RxList<Car> cars = <Car>[].obs;
   final filteredCars = <Car>[].obs;
   final favoriteCarsIndices = <int>{}.obs;
@@ -43,7 +42,7 @@ class DataController extends GetxController {
   Future<void> getProperties() async {
     try {
       isLoading(true);
-      final token = await Token.getToken(); // انتظر استرجاع الـ token
+      final token = await Token.getToken();
       if (token == null) {
         print('No token found');
         return;
@@ -51,7 +50,7 @@ class DataController extends GetxController {
 
       var response = await http.get(
         Uri.parse('http://10.0.2.2:8000/api/renter/properties'),
-        headers: {'Authorization': 'Bearer $token'}, // استخدم الـ token المسترجع
+        headers: {'Authorization': 'Bearer $token'},
       );
 
       if (response.statusCode == 200) {
@@ -81,7 +80,7 @@ class DataController extends GetxController {
         Uri.parse('http://10.0.2.2:8000/api/renter/vehicles'),
         headers: {
           'Accept': 'application/json',
-          'Authorization': 'Bearer $token' // استخدم الـ token هنا
+          'Authorization': 'Bearer $token'
         },
       );
 
@@ -227,5 +226,12 @@ class DataController extends GetxController {
 
 
 
+  Car? getCarById(int id) {
+    try {
+      return cars.firstWhere((car) => car.id == id);
+    } catch (e) {
+      return null; // لو لم يجد السيارة
+    }
+  }
 
 }
