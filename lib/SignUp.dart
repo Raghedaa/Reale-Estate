@@ -43,7 +43,7 @@ class Signup1 extends State<Signup> {
       print("Sending data: type=$accountType");
 
       var response = await http.post(
-        Uri.parse('http://10.0.2.2:8000/api/register'),
+        Uri.parse('${Token.baseUrl1}/api/register'),
         headers: {
           'Accept': 'application/json', // هذا السطر يحل المشكلة
           'Content-Type': 'application/json',

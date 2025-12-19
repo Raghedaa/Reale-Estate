@@ -37,13 +37,14 @@ class _BookingPageState extends State<BookingPage> {
       'Authorization': 'Bearer $token',
     };
 
-    var request = http.Request('GET', Uri.parse('http://10.0.2.2:8000/api/owner/bookings'));
+    var request = http.Request('GET', Uri.parse('${Token.baseUrl1}/api/owner/bookings'));
     request.headers.addAll(headers);
 
     http.StreamedResponse response = await request.send();
 
     if (response.statusCode == 200) {
       final responseString = await response.stream.bytesToString();
+      print(responseString);
       return BookingList.fromJson(json.decode(responseString));
     } else {
       throw Exception('Failed to load bookings: ${response.reasonPhrase}');
@@ -52,7 +53,7 @@ class _BookingPageState extends State<BookingPage> {
   Future<PropertyItemInfo?> fetchPropertyById(int id) async {
     final token = await Token.getToken();
     final response = await http.get(
-      Uri.parse('http://10.0.2.2:8000/api/owner/properties/show/$id'),
+      Uri.parse('${Token.baseUrl1}/api/owner/properties/show/$id'),
       headers: {
         'Accept': 'application/json',
         'Authorization': 'Bearer $token',
@@ -68,7 +69,7 @@ class _BookingPageState extends State<BookingPage> {
   Future<CarItemInfo?> fetchCarById(int id) async {
     final token = await Token.getToken();
     final response = await http.get(
-      Uri.parse('http://10.0.2.2:8000/api/owner/vehicles/show/$id'),
+      Uri.parse('${Token.baseUrl1}/api/owner/vehicles/show/$id'),
       headers: {
         'Accept': 'application/json',
         'Authorization': 'Bearer $token',
@@ -84,7 +85,7 @@ class _BookingPageState extends State<BookingPage> {
   Future<void> sendNotification(int renterId, String message) async {
     final token = await Token.getToken();
     await http.post(
-      Uri.parse('http://10.0.2.2:8000/api/owner/send-notification'),
+      Uri.parse('${Token.baseUrl1}/api/owner/send-notification'),
       headers: {
         'Accept': 'application/json',
         'Authorization': 'Bearer $token',
@@ -94,37 +95,6 @@ class _BookingPageState extends State<BookingPage> {
     );
   }
 
-  // Future<void> respondToBooking(int bookingId, int renterId, String status) async {
-  //   final token = await Token.getToken();
-  //
-  //   final response = await http.put(
-  //     Uri.parse('http://10.0.2.2:8000/api/owner/respondToBooking/$bookingId'),
-  //     headers: {
-  //       'Accept': 'application/json',
-  //       'Authorization': 'Bearer $token',
-  //       'Content-Type': 'application/json',
-  //     },
-  //     body: json.encode({"status": status}),
-  //   );
-  //
-  //   if (response.statusCode == 200) {
-  //     String message = status == 'approved'
-  //         ? 'Your booking #$bookingId has been approved'
-  //         : 'Your booking #$bookingId has been rejected';
-  //
-  //     await sendNotification(renterId, message);
-  //
-  //     setState(() {
-  //       futureBookings = fetchBookings();
-  //     });
-  //
-  //     Get.snackbar('Success'.tr, 'Booking $status successfully'.tr,
-  //         backgroundColor: Colors.green, colorText: Colors.white);
-  //   } else {
-  //     Get.snackbar('Error'.tr, 'Failed to respond to booking'.tr,
-  //         backgroundColor: Colors.red, colorText: Colors.white);
-  //   }
-  // }
 
 
   Future<void> respondToBooking(int bookingId, int renterId, String status) async {
@@ -132,9 +102,8 @@ class _BookingPageState extends State<BookingPage> {
     if (token == null) throw Exception('No token found');
 
     try {
-      // 1. تحديث حالة الحجز
       final response = await http.put(
-        Uri.parse('http://10.0.2.2:8000/api/owner/respondToBooking/$bookingId'),
+        Uri.parse('${Token.baseUrl1}/api/owner/respondToBooking/$bookingId'),
         headers: {
           'Accept': 'application/json',
           'Authorization': 'Bearer $token',
@@ -144,7 +113,6 @@ class _BookingPageState extends State<BookingPage> {
       );
 
       if (response.statusCode == 200) {
-        // 2. إرسال إشعار للمستأجر
         await _sendRenterNotification(bookingId, renterId, status);
 
         Get.snackbar('Success'.tr, 'Booking $status successfully'.tr,
@@ -167,7 +135,7 @@ class _BookingPageState extends State<BookingPage> {
         : 'تم رفض حجزك #$bookingId';
 
     await http.post(
-      Uri.parse('http://10.0.2.2:8000/api/owner/notifications'),
+      Uri.parse('${Token.baseUrl1}0/api/owner/notifications'),
       headers: {
         'Accept': 'application/json',
         'Authorization': 'Bearer $token',
@@ -220,7 +188,7 @@ class _BookingPageState extends State<BookingPage> {
   Future<void> updatePropertyStatus(int propertyId, String newStatus) async {
     final token = await Token.getToken();
     await http.put(
-      Uri.parse('http://10.0.2.2:8000/api/owner/properties/update/$propertyId'),
+      Uri.parse('${Token.baseUrl1}/api/owner/properties/update/$propertyId'),
       headers: {
         'Accept': 'application/json',
         'Authorization': 'Bearer $token',
@@ -307,8 +275,9 @@ class _BookingPageState extends State<BookingPage> {
           final filteredBookings = selectedStatus == Status.ALL
               ? snapshot.data!.bookings
               : snapshot.data!.bookings
-              .where((b) => b.status == selectedStatus)
+              .where((b) => statusValues.reverse[b.status] == statusValues.reverse[selectedStatus])
               .toList();
+
 
           return RefreshIndicator(
             onRefresh: () async {
@@ -349,11 +318,12 @@ class _BookingPageState extends State<BookingPage> {
                         SizedBox(height: 10),
                         Text('Item Type: ${getItemTypeText(booking.itemType)}'),
                         Text('Renter: ${booking.renter.name}'),
+                        Text('phone: ${booking.renter.phone}'),
                         Text('From: ${booking.fromDate.toString().split(' ')[0]}'),
                         Text('To: ${booking.toDate.toString().split(' ')[0]}'),
                         SizedBox(height: 10),
                         ExpansionTile(
-                          title: Text('Details'),
+                          title: Text('Details'.tr),
                           children: [
                             FutureBuilder(
                               future: booking.itemType == ItemType.PROPERTY

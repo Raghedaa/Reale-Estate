@@ -3,11 +3,20 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:animate_do/animate_do.dart';
 import 'package:flutter_rating_bar/flutter_rating_bar.dart';
+import 'package:geocoding/geocoding.dart';
 import 'package:get/get.dart';
+import 'package:latlong2/latlong.dart';
+import '../Fvourite/DataController.dart';
+import '../Fvourite/favourit_Manager.dart';
+import '../InquiryPage.dart';
+import '../MapPage.dart';
 import '../Star_Rating.dart';
 import '../Lists/Property.dart';
+import '../Theme/ThemeController.dart';
 import '../Token.dart';
 import 'package:http/http.dart' as http;
+import 'package:intl/intl.dart';
+
 
 class Details extends StatefulWidget {
   final Property property;
@@ -38,6 +47,74 @@ class _DetailsState extends State<Details> {
   double _propertyRating = 0.0;
 
 
+
+
+  void _openMap() async {
+    LatLng? location;
+    bool hasValidCoordinates = false;
+
+    // التحقق من أن الإحداثيات ليست صفرية وليست null
+    if (widget.property.lat != null &&
+        widget.property.lng != null &&
+        widget.property.lat != 0.0 &&
+        widget.property.lng != 0.0) {
+
+      location = LatLng(widget.property.lat!, widget.property.lng!);
+      hasValidCoordinates = true;
+      print('Using valid coordinates: ${widget.property.lat}, ${widget.property.lng}');
+
+    } else if (widget.property.city != null && widget.property.city!.isNotEmpty) {
+
+      print('Coordinates are invalid (0.0, 0.0), using city name: ${widget.property.city}');
+      location = await _getCoordinatesFromCity(widget.property.city!);
+
+    }
+
+    if (location != null) {
+      print('Opening map with location: $location');
+      final result = await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => MapPage(
+            initialLocation: location,
+            cityName: widget.property.city,
+            isSelectMode: false,
+          ),
+        ),
+      );
+    } else {
+      print('No valid location available');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Location not available'.tr)),
+      );
+    }
+  }// دالة مساعدة لتحويل اسم المدينة إلى إحداثيات
+
+  Future<LatLng?> _getCoordinatesFromCity(String cityName) async {
+    try {
+      print('Getting coordinates for city: $cityName');
+
+      // إضافة الدولة لتحسين دقة النتائج
+      String searchQuery = '$cityName, Syria';
+
+      List<Location> locations = await locationFromAddress(searchQuery);
+
+      if (locations.isNotEmpty) {
+        LatLng result = LatLng(locations.first.latitude, locations.first.longitude);
+        print('Found coordinates for $cityName: $result');
+        return result;
+      } else {
+        print('No coordinates found for city: $cityName');
+        return null;
+      }
+    } catch (e) {
+      print('Error getting coordinates for $cityName: $e');
+      return null;
+    }
+  }
+
+
+
   void _next() {
     if (widget.property.images.length <= 1) return;
     setState(() {
@@ -52,7 +129,122 @@ class _DetailsState extends State<Details> {
     });
   }
 
-  @override
+
+  Future<bool> postfavourite() async {
+    try {
+      final token = await Token.getToken();
+      if (token == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Please login first'.tr)),
+        );
+        return false;
+      }
+
+      var headers = {
+        'Accept': 'application/json',
+        'Authorization': 'bearer $token',
+        'Content-Type': 'application/json'
+      };
+
+      var request = http.Request('POST', Uri.parse('${Token.baseUrl1}/api/renter/favorit'));
+      request.body = json.encode({
+        "item_type": "property",
+        "item_id": widget.property.id,
+      });
+      request.headers.addAll(headers);
+
+      http.StreamedResponse response = await request.send();
+
+      if (response.statusCode == 200) {
+        print(await response.stream.bytesToString());
+        return true;
+      } else {
+        print('Failed with status: ${response.statusCode} - ${response.reasonPhrase}');
+        return false;
+      }
+    } catch (e) {
+      print('Error in postfavourite: $e');
+      return false;
+    }
+  }
+
+
+  Future<bool> deletefavorite() async {
+    try {
+      final token = await Token.getToken();
+      if (token == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Please login first'.tr)),
+        );
+        return false;
+      }
+
+      // First, get the favorite ID for this property
+      var headers = {
+        'Accept': 'application/json',
+        'Authorization': 'bearer $token',
+      };
+
+      // Get user's favorites to find the favorite ID for this property
+      var favoritesRequest = http.Request(
+        'GET',
+        Uri.parse('${Token.baseUrl1}/api/renter/myfavorit'),
+      );
+      favoritesRequest.headers.addAll(headers);
+
+      http.StreamedResponse favoritesResponse = await favoritesRequest.send();
+
+      if (favoritesResponse.statusCode == 200) {
+        final favoritesData = json.decode(await favoritesResponse.stream.bytesToString());
+
+        // Find the favorite entry for this property
+        dynamic favoriteEntry;
+        if (favoritesData is List) {
+          favoriteEntry = favoritesData.firstWhere(
+                (fav) => fav['item_type'] == 'property' && fav['item_id'] == widget.property.id,
+            orElse: () => null,
+          );
+        } else if (favoritesData['data'] is List) {
+          favoriteEntry = (favoritesData['data'] as List).firstWhere(
+                (fav) => fav['item_type'] == 'property' && fav['item_id'] == widget.property.id,
+            orElse: () => null,
+          );
+        }
+
+        if (favoriteEntry == null) {
+          print('Favorite not found for this property');
+          return false;
+        }
+
+        final favoriteId = favoriteEntry['id'];
+
+        // Now delete using the favorite ID
+        var deleteRequest = http.Request(
+          'DELETE',
+          Uri.parse('${Token.baseUrl1}/api/renter/favorites/$favoriteId'),
+        );
+        deleteRequest.headers.addAll(headers);
+
+        http.StreamedResponse deleteResponse = await deleteRequest.send();
+
+        if (deleteResponse.statusCode == 200) {
+          print('Favorite deleted successfully');
+          return true;
+        } else {
+          print('Failed to delete favorite: ${deleteResponse.statusCode} - ${deleteResponse.reasonPhrase}');
+          return false;
+        }
+      } else {
+        print('Failed to get favorites: ${favoritesResponse.statusCode} - ${favoritesResponse.reasonPhrase}');
+        return false;
+      }
+    } catch (e) {
+      print('Error in deletefavorite: $e');
+      return false;
+    }
+  }
+
+
   void initState() {
     super.initState();
     _isFavorite = widget.isFavorite;
@@ -85,11 +277,11 @@ class _DetailsState extends State<Details> {
       'Authorization': 'bearer $token',
       'Content-Type': 'application/json'
     };
-    var request = http.Request('POST', Uri.parse('http://10.0.2.2:8000/api/renter/rate'));
+    var request = http.Request('POST', Uri.parse('${Token.baseUrl1}/api/renter/rate'));
     request.body = json.encode({
       "item_type": "property",
       "item_id": widget.property.id,
-      "rating": value.toString()
+      "rating": value
     });
     request.headers.addAll(headers);
 
@@ -113,7 +305,7 @@ class _DetailsState extends State<Details> {
     try {
       var request = http.Request(
         'GET',
-        Uri.parse('http://10.0.2.2:8000/api/renter/item-rate/property/${widget.property.id}'),
+        Uri.parse('${Token.baseUrl1}/api/renter/item-rate/property/${widget.property.id}'),
       );
       request.headers.addAll(headers);
 
@@ -139,107 +331,178 @@ class _DetailsState extends State<Details> {
       return 0.0;
     }
   }
-  Future<void> book_property() async {
-    // 1. First check for token
-    final token = await Token.getToken();
-    if (token == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Please login first'.tr)),
-      );
-      return;
-    }
 
-    // 2. Validate date selection
-    if (_startDate == null || _endDate == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Please select both start and end dates'.tr)),
-      );
-      return;
-    }
-
-    // 3. Show booking confirmation dialog
-    bool confirmBooking = await showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Confirm Booking'.tr),
-        content: Text(
-          // 'Are you sure you want to book ${widget.property.title} from ${_startDate!.day}/${_startDate!.month}/${_startDate!.year} to ${_endDate!.day}/${_endDate!.month}/${_endDate!.year}?'
-            'booking_confirmation_message'.trParams({
-              'property': widget.property.title ?? '',
-              'startDay': _startDate!.day.toString(),
-              'startMonth': _startDate!.month.toString(),
-              'startYear': _startDate!.year.toString(),
-              'endDay': _endDate!.day.toString(),
-              'endMonth': _endDate!.month.toString(),
-              'endYear': _endDate!.year.toString(),
-            })
-
-
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text('Cancel'.tr),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text('Confirm'.tr),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmBooking != true) return;
-
-    setState(() => _isLoading = true);
-
+  // دالة للتحقق من التواريخ المحجوزة
+  Future<Map<String, dynamic>?> checkBookedDates() async {
     try {
-      // 4. Make booking request
-      final response = await http.post(
-        Uri.parse('http://10.0.2.2:8000/api/renter/Booking'),
-        headers: {
-          'Accept': 'application/json',
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-        },
-        body: json.encode({
-          "item_type": "property", // Changed from "vehicle" to "property"
-          "item_id": widget.property.id,
-          "from_date": _startDate!.toIso8601String().split('T')[0],
-          "to_date": _endDate!.toIso8601String().split('T')[0],
-        }),
-      );
-
-      // 5. Handle response
-      final responseData = json.decode(response.body);
-      print('Booking response: $responseData');
-
-      if (response.statusCode == 200 || response.statusCode == 201) {
+      final token = await Token.getToken();
+      if (token == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(
-                  'Booking request submitted successfully! Waiting for owner confirmation.'.tr)),
+          SnackBar(content: Text('Please login first'.tr)),
         );
+        return null;
+      }
 
-        // 6. Show rating dialog after successful booking
-        await _showRatingDialog();
+      var headers = {
+        'Accept': 'application/json',
+        'Authorization': 'bearer $token',
+        'Content-Type': 'application/json'
+      };
+
+      var request = http.Request('GET', Uri.parse('${Token.baseUrl1}/api/renter/date'));
+      request.body = json.encode({
+        "item_type": "property",
+        "item_id": widget.property.id,
+      });
+      request.headers.addAll(headers);
+
+      http.StreamedResponse response = await request.send();
+
+      if (response.statusCode == 200) {
+        final responseData = json.decode(await response.stream.bytesToString());
+        return responseData;
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to complete booking,The required period overlaps with another reservation.'.tr)),
-        );
-        // final errorMessage = responseData['message'] ?? 'Failed to complete booking';
-        // throw Exception(errorMessage);
+        print('Failed to check dates: ${response.statusCode} - ${response.reasonPhrase}');
+        return null;
       }
     } catch (e) {
-      print('Booking error: $e');
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error occurred: $e')),
-      );
-    } finally {
-      setState(() => _isLoading = false);
+      print('Error in checkBookedDates: $e');
+      return null;
     }
   }
 
+// دالة لإنشاء الحجز
+  Future<Map<String, dynamic>?> createBooking() async {
+    try {
+      final token = await Token.getToken();
+      if (token == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Please login first'.tr)),
+        );
+        return null;
+      }
+
+      // تنسيق التواريخ بشكل صحيح (YYYY-MM-DD)
+      final DateFormat formatter = DateFormat('yyyy-MM-dd');
+      final String fromDateStr = formatter.format(_startDate!);
+      final String toDateStr = formatter.format(_endDate!);
+
+      var headers = {
+        'Accept': 'application/json',
+        'Authorization': 'bearer $token',
+        'Content-Type': 'application/json'
+      };
+
+      var request = http.Request('POST', Uri.parse('${Token.baseUrl1}/api/renter/Booking'));
+      request.body = json.encode({
+        "item_type": "property",
+        "item_id": widget.property.id,
+        "from_date": fromDateStr,
+        "to_date": toDateStr
+      });
+      request.headers.addAll(headers);
+
+      http.StreamedResponse response = await request.send();
+
+      if (response.statusCode == 200) {
+        final responseData = json.decode(await response.stream.bytesToString());
+        return responseData;
+      } else {
+        print('Failed to create booking: ${response.statusCode} - ${response.reasonPhrase}');
+        return null;
+      }
+    } catch (e) {
+      print('Error in createBooking: $e');
+      return null;
+    }
+  }
+
+// دالة للتحقق من تعارض التواريخ مع الحجوزات الموافق عليها
+  bool hasDateConflict(List<dynamic> bookedPeriods, DateTime startDate, DateTime endDate) {
+    for (var period in bookedPeriods) {
+      // التحقق من أن الحجز موافق عليه (status = 'approved')
+      if (period['status'] == 'approved') {
+        DateTime bookedStart = DateTime.parse(period['from_date']);
+        DateTime bookedEnd = DateTime.parse(period['to_date']);
+
+        // التحقق من التعارض بين الفترات
+        if (startDate.isBefore(bookedEnd) && endDate.isAfter(bookedStart)) {
+          return true; // يوجد تعارض
+        }
+      }
+    }
+    return false; // لا يوجد تعارض
+  }
+
+  void book_property() async {
+    // التحقق من اختيار التواريخ
+    if (_startDate == null || _endDate == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Please select dates first'.tr)),
+      );
+      return;
+    }
+
+    // التحقق من أن تاريخ البداية قبل النهاية
+    if (_startDate!.isAfter(_endDate!)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Start date must be before end date'.tr)),
+      );
+      return;
+    }
+
+    // التحقق من أن التاريخ ليس في الماضي
+    if (_startDate!.isBefore(DateTime.now().subtract(Duration(days: 1)))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Start date cannot be in the past'.tr)),
+      );
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+      // 1. التحقق من التواريخ المحجوزة
+      final bookedDates = await checkBookedDates();
+
+      if (bookedDates != null && bookedDates['booked_periods'] != null) {
+        // 2. التحقق من التعارض مع الحجوزات الموافق عليها فقط
+        if (hasDateConflict(bookedDates['booked_periods'], _startDate!, _endDate!)) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('This car is already booked for the selected dates'.tr)),
+          );
+          return;
+        }
+      }
+
+      // 3. إذا لا يوجد تعارض، إنشاء الحجز
+      final bookingResult = await createBooking();
+
+      if (bookingResult != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(bookingResult['message'] ?? 'Booking created successfully'.tr)),
+
+        );
+        await _showRatingDialog();
+
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to create booking'.tr)),
+        );
+      }
+    } catch (e) {
+      print('Error in Book_Car: $e');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('An error occurred'.tr)),
+      );
+    } finally {
+      setState(() {
+        _isLoading = false;
+      });
+    }
+  }
   Future<void> _showRatingDialog() async {
     double ratingValue = 0.0;
 
@@ -270,7 +533,7 @@ class _DetailsState extends State<Details> {
                     itemPadding: EdgeInsets.symmetric(horizontal: 4.0),
                     itemBuilder: (context, _) => Icon(
                       Icons.star,
-                      color: Colors.amber,
+                      color: Colors.deepOrangeAccent,
                     ),
                     onRatingUpdate: (rating) {
                       setState(() {
@@ -282,9 +545,12 @@ class _DetailsState extends State<Details> {
               ),
               actions: [
                 TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text('Cancel'.tr),
+                ),
+                TextButton(
                   onPressed: () async {
                     updateRating(ratingValue);
-
                     await postRating();
 
                     Navigator.of(context).pop();
@@ -309,15 +575,54 @@ class _DetailsState extends State<Details> {
   }
 
 
+  void _toggleFavorite() async {
+    final newFavoriteState = !_isFavorite;
+    final dataController = Get.find<DataController>();
 
-  void _toggleFavorite() {
     setState(() {
-      _isFavorite = !_isFavorite;
+      _isFavorite = newFavoriteState;
     });
+
+    try {
+      bool success;
+
+      if (newFavoriteState) {
+        success = await postfavourite();
+      } else {
+        success = await deletefavorite();
+      }
+
+      if (success) {
+        // تحديث حالة المفضلة في الـ DataController
+        dataController.updatePropertyFavoriteStatus(widget.property.id!, newFavoriteState);
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(newFavoriteState
+                ? 'Added to favorites'.tr
+                : 'Removed from favorites'.tr),
+          ),
+        );
+      } else {
+        setState(() {
+          _isFavorite = !newFavoriteState;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to update favorites'.tr)),
+        );
+      }
+    } catch (e) {
+      setState(() {
+        _isFavorite = !newFavoriteState;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('An error occurred'.tr)),
+      );
+      print('Error in _toggleFavorite: $e');
+    }
+
     widget.onFavoriteToggle();
   }
-
-
 
 
 
@@ -357,6 +662,7 @@ class _DetailsState extends State<Details> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    ThemeController themeController=Get.find();
 
     return Scaffold(
       extendBody: true,
@@ -453,7 +759,7 @@ class _DetailsState extends State<Details> {
                     FadeInUp(
                       child: Row(
                         children: [
-                          const Icon(Icons.star, color: Colors.orange),
+                          const Icon(Icons.star, color: Colors.deepOrangeAccent),
                           const SizedBox(width: 4),
                           Text(
                             _propertyRating.toStringAsFixed(1),
@@ -473,90 +779,139 @@ class _DetailsState extends State<Details> {
             ],
           ),
           SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.only(
-                left: 16.0,
-                right: 16.0,
-                top: 16.0,
-                bottom: 100.0,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          widget.property.type!,
-                          style: theme.textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
+              child: Padding(
+                padding: const EdgeInsets.only(
+                  left: 16.0,
+                  right: 16.0,
+                  top: 16.0,
+                  bottom: 100.0,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            widget.property.type!,
+                            style: theme.textTheme.headlineMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ),
-                      ),
-                      IconButton(
-                        onPressed: _toggleFavorite,
-                        icon: Icon(
-                          _isFavorite ? Icons.favorite : Icons.favorite_border,
-                          color: _isFavorite ? Colors.red : Colors.grey,
-                          size: 28,
+                        IconButton(
+                          onPressed: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => InquiryScreen(
+                                  itemType: "property",
+                                  itemId: widget.property.id.toString(),
+                                  // itemName: "${widget.car.brand} ${widget.car.model}",
+                                  ownerId: widget.property.ownerId.toString(),
+                                ),
+                              ),
+                            );
+                          },
+                          icon: Icon(Icons.help_outline, size: 28),
+                          tooltip: 'إرسال استفسار'.tr,
                         ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          shape: const CircleBorder(),
-                          padding: const EdgeInsets.all(10),
+                        IconButton(
+                          onPressed: () async {
+                            final favoriteManager = FavoriteManager.instance;
+                            await favoriteManager.togglePropertyFavorite(widget.property.id!, widget.property);
+                            setState(() {});
+                          },
+                          icon: Obx(() {
+                            final favoriteManager = FavoriteManager.instance;
+                            final isFavorite = favoriteManager.isPropertyFavorite(widget.property.id!);
+                            return Icon(
+                              isFavorite ? Icons.favorite : Icons.favorite_border,
+                              color: isFavorite ? Colors.red : Colors.grey,
+                              size: 28,
+                            );
+                          }),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            shape: const CircleBorder(),
+                            padding: const EdgeInsets.all(10),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.location_on,
-                        size: 20,
-                        color: Colors.deepOrangeAccent,
-                      ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          "${widget.property.city!}  /  ${widget.property.address!}",
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Icon(Icons.attach_money_sharp,
-                          color: Colors.deepOrangeAccent),
-                      SizedBox(width: 5),
-                      Text(
-                        widget.property.price!,
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 18,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    widget.property.title!,
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 18,
+
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    widget.property.description!,
-                    style: theme.textTheme.bodyLarge,
-                  ),
-                ],
-              ),
-            ),
+                    GestureDetector(
+                      onTap: _openMap,
+                      child: Row(
+                        children: [
+                          Icon(Icons.location_pin, color: Colors.deepOrangeAccent),
+                          SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              "${widget.property.city!}  /  ${widget.property.address!}", style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w400,
+                              color: themeController.isDarkMode.value
+                                  ? Colors.white
+                                  : Colors.black,
+                            ),
+                            ),
+                          ),
+                          Icon(Icons.map, size: 20, color: Colors.deepOrangeAccent),
+                        ],
+                      ),
+                    ),
+                    // Row(
+                    //   children: [
+                    //     const Icon(
+                    //       Icons.location_on,
+                    //       size: 20,
+                    //       color: Colors.deepOrangeAccent,
+                    //     ),
+                    //     const SizedBox(width: 4),
+                    //     Expanded(
+                    //       child: Text(
+                    //         "${widget.property.city!}  /  ${widget.property.address!}",
+                    //       ),
+                    //     ),
+                    //   ],
+                    // ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Icon(Icons.attach_money_sharp,
+                            color: Colors.deepOrangeAccent),
+                        SizedBox(width: 5),
+                        Text(
+                          widget.property.price!,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 18,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      widget.property.title!,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 18,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      widget.property.description!,
+                      style: theme.textTheme.bodyLarge,
+                    ),
+                  ],
+                ),
+
+              )
           ),
+
         ],
       ),
       floatingActionButton: Padding(
